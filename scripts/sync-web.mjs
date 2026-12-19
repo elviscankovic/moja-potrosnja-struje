@@ -11,6 +11,7 @@ const webFiles = [
   'model.js',
   'tariffs.js',
   'tariffs.json',
+  'tariffs-v3.json',
   'manifest.webmanifest',
   'sw.js',
   'icon.svg'

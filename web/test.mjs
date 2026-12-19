@@ -15,6 +15,7 @@ import { METER_TYPES, countReadings, migrateState } from './model.js';
 import {
   BUNDLED_TARIFF_META,
   DEFAULT_ENERGY_LIMIT,
+  BUNDLED_ENERGY_LIMITS,
   isNewerTariffPackage,
   normalizeEnergyLimitPolicy,
   normalizeTariffPackage
@@ -162,8 +163,8 @@ assert.equal(migrated.meters[0].name, 'Glavno brojilo');
 assert.equal(migrated.meters[0].type, METER_TYPES.DUAL);
 assert.equal(migrated.meters[0].readings.length, 2);
 assert.equal(countReadings(migrated), 2);
-assert.deepEqual(migrated.energyLimit, DEFAULT_ENERGY_LIMIT);
-assert.equal(migrated.tariffVersion, 2);
+assert.deepEqual(migrated.energyLimits, BUNDLED_ENERGY_LIMITS);
+assert.equal(migrated.tariffVersion, 3);
 
 const currentBackup = {
   version: 5,
@@ -209,14 +210,14 @@ const pdfBytes = new Uint8Array(pdf.output('arraybuffer'));
 assert.equal(new TextDecoder().decode(pdfBytes.slice(0, 5)), '%PDF-');
 assert.ok(pdfBytes.length > 100_000);
 
-const tariffPayload = JSON.parse(await readFile('web/tariffs.json', 'utf8'));
+const tariffPayload = JSON.parse(await readFile('web/tariffs-v3.json', 'utf8'));
 const normalizedTariffs = normalizeTariffPackage(tariffPayload, Object.keys(DEFAULT_RATES));
-assert.equal(normalizedTariffs.version, 2);
+assert.equal(normalizedTariffs.version, 3);
 assert.equal(normalizedTariffs.effectiveFrom, '2026-01-01');
 assert.deepEqual(normalizedTariffs.rates, DEFAULT_RATES);
-assert.deepEqual(normalizedTariffs.energyLimit, DEFAULT_ENERGY_LIMIT);
+assert.deepEqual(normalizedTariffs.energyLimits, BUNDLED_ENERGY_LIMITS);
 assert.equal(isNewerTariffPackage(normalizedTariffs, 0), true);
-assert.equal(isNewerTariffPackage(normalizedTariffs, 2), false);
+assert.equal(isNewerTariffPackage(normalizedTariffs, 3), false);
 assert.throws(
   () => normalizeTariffPackage(
     { version: 3, effectiveFrom: '2026-10-01', rates: {}, energyLimit: DEFAULT_ENERGY_LIMIT },
@@ -231,4 +232,43 @@ assert.throws(
 assert.throws(() => normalizeEnergyLimitPolicy({ ...DEFAULT_ENERGY_LIMIT, thresholdKwh: 0 }), /valjani prag/);
 assert.throws(() => normalizeEnergyLimitPolicy({ ...DEFAULT_ENERGY_LIMIT, scope: 'customer' }), /po mjernom mjestu/);
 
+const seasonalReadings = [
+  { date: '2026-04-01', vt: 0, nt: 0 },
+  { date: '2026-09-30', vt: 3000, nt: 0 },
+  { date: '2026-10-02', vt: 3200, nt: 0 },
+  { date: '2026-12-01', vt: 6100, nt: 0 },
+  { date: '2026-12-18', vt: 6200, nt: 0 },
+  { date: '2027-04-01', vt: 6300, nt: 0 },
+  { date: '2027-04-02', vt: 6400, nt: 0 }
+];
+const seasons = enrichReadings(seasonalReadings, DEFAULT_RATES, 'single', BUNDLED_ENERGY_LIMITS);
+assert.equal(seasons[1].bill.energySurcharge, 0);
+assert.deepEqual(seasons[2].energyLimit.periods.map(p => p.cumulativeKwh), [3100, 100]);
+assert.equal(seasons[2].bill.energySurcharge, 3.2);
+assert.equal(seasons[3].bill.energySurcharge, 0);
+assert.equal(seasons[4].bill.energySurcharge, 3.2);
+assert.equal(seasons[5].bill.energySurcharge, 3.2);
+assert.equal(seasons[6].bill.energySurcharge, 0);
+const secondMeter = enrichReadings(seasonalReadings.slice(3, 5), DEFAULT_RATES, 'single', BUNDLED_ENERGY_LIMITS);
+assert.equal(secondMeter[1].bill.energySurcharge, 0);
+const winterDual = enrichReadings([
+  { date: '2026-10-01', vt: 0, nt: 0 },
+  { date: '2026-12-01', vt: 1500, nt: 1500 },
+  { date: '2026-12-18', vt: 1550, nt: 1550 }
+], DEFAULT_RATES, 'dual', BUNDLED_ENERGY_LIMITS);
+assert.equal(winterDual[1].bill.energySurcharge, 0);
+assert.equal(winterDual[2].bill.energySurcharge, 2.53);
+const legacyV2 = migrateState({
+  tariffVersion: 2, energyLimit: DEFAULT_ENERGY_LIMIT,
+  meters: [{ id: 'keep', name: 'Kuća', type: 'single', readings: seasonalReadings }],
+  activeMeterId: 'keep', rates: { energySingle: 0.1 }, ratesCustomized: true, autoTariffCheck: false
+}, DEFAULT_RATES, BUNDLED_TARIFF_META);
+assert.deepEqual(legacyV2.meters[0].readings, seasonalReadings);
+assert.deepEqual(legacyV2.energyLimits, BUNDLED_ENERGY_LIMITS);
+assert.equal(legacyV2.rates.energySingle, 0.1);
+assert.equal(legacyV2.ratesCustomized, true);
+assert.equal(legacyV2.autoTariffCheck, false);
+assert.throws(() => normalizeTariffPackage({
+  ...tariffPayload, energyLimits: [DEFAULT_ENERGY_LIMIT, DEFAULT_ENERGY_LIMIT]
+}, Object.keys(DEFAULT_RATES)), /preklapati/);
 console.log('Svi testovi su prošli: obje tarife, prag 3.000 kWh, automatske cijene, više mjernih mjesta, migracija, PDF i Android JSON uvoz.');

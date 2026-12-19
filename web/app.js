@@ -162,7 +162,7 @@ function drawPdfTableHeader(doc, y, widths) {
 
 async function createReadingsPdf() {
   const meter = activeMeter();
-  const allReadings = enrichReadings(meter.readings, state.rates, meter.type, state.energyLimit);
+  const allReadings = enrichReadings(meter.readings, state.rates, meter.type, state.energyLimits);
   const readings = filteredReadings(allReadings);
   if (!readings.length) throw new Error('Nema filtriranih podataka za PDF.');
   if (!window.jspdf?.jsPDF) throw new Error('PDF modul nije dostupan.');
@@ -234,7 +234,7 @@ async function createReadingsPdf() {
 
 function render() {
   const meter = activeMeter();
-  const enriched = enrichReadings(meter.readings, state.rates, meter.type, state.energyLimit);
+  const enriched = enrichReadings(meter.readings, state.rates, meter.type, state.energyLimits);
   renderMeterControls(meter);
   renderSummary(enriched);
   renderHistory(enriched, meter);
@@ -384,13 +384,15 @@ function renderRates(readings = []) {
 }
 
 function renderEnergyLimitStatus(readings) {
-  const policy = state.energyLimit;
-  if (!policy?.enabled) {
+  const date = today();
+  const policy = state.energyLimits.find((period) => period.periodStart <= date && date <= period.periodEnd);
+  if (!policy) {
     elements.energyLimitStatus.textContent = 'Prag povećane cijene trenutačno nije aktivan.';
     return;
   }
   const latestWithLimit = [...readings].reverse().find((item) => item.energyLimit);
-  const trackedKwh = latestWithLimit?.energyLimit?.cumulativeKwh || 0;
+  const trackedKwh = latestWithLimit?.energyLimit?.periods
+    .find((period) => period.periodStart === policy.periodStart)?.cumulativeKwh || 0;
   const excessKwh = Math.max(0, trackedKwh - policy.thresholdKwh);
   const progress = trackedKwh > 0
     ? excessKwh > 0
@@ -450,7 +452,7 @@ async function checkForTariffUpdates({ manual = false } = {}) {
     state.rates = tariffPackage.rates;
     state.tariffVersion = tariffPackage.version;
     state.ratesEffectiveFrom = tariffPackage.effectiveFrom;
-    state.energyLimit = tariffPackage.energyLimit;
+    state.energyLimits = tariffPackage.energyLimits;
     state.ratesCustomized = false;
     saveState();
     render();
@@ -622,7 +624,7 @@ document.querySelector('#resetRatesBtn').addEventListener('click', () => {
   state.rates = { ...DEFAULT_RATES };
   state.tariffVersion = BUNDLED_TARIFF_META.version;
   state.ratesEffectiveFrom = BUNDLED_TARIFF_META.effectiveFrom;
-  state.energyLimit = { ...BUNDLED_TARIFF_META.energyLimit };
+  state.energyLimits = BUNDLED_TARIFF_META.energyLimits;
   state.ratesCustomized = false;
   saveState();
   render();
@@ -684,7 +686,7 @@ document.querySelector('#importInput').addEventListener('change', async (event) 
     state.lastTariffCheck = migrated.lastTariffCheck;
     state.ratesCustomized = migrated.ratesCustomized;
     state.autoTariffCheck = migrated.autoTariffCheck;
-    state.energyLimit = migrated.energyLimit;
+    state.energyLimits = migrated.energyLimits;
     saveState();
     elements.filterFrom.value = '';
     elements.filterTo.value = '';

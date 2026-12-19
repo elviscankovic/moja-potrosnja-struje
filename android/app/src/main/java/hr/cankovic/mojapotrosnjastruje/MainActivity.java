@@ -8,8 +8,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.widget.Toast;
 
@@ -32,7 +32,10 @@ import java.util.concurrent.Executors;
 public class MainActivity extends BridgeActivity {
     private static final String LATEST_RELEASE_API =
         "https://api.github.com/repos/elviscankovic/moja-potrosnja-struje/releases/latest";
+    private static final String RELEASE_DOWNLOAD_BASE =
+        "https://github.com/elviscankovic/moja-potrosnja-struje/releases/download/";
     private static final int INSTALL_PERMISSION_REQUEST = 501;
+    private static final long UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000L;
 
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private String pendingApkUrl;
@@ -40,10 +43,15 @@ public class MainActivity extends BridgeActivity {
     private long updateDownloadId = -1;
     private BroadcastReceiver downloadReceiver;
     private File updateApkFile;
+    private long lastUpdateCheck = -UPDATE_CHECK_INTERVAL_MS;
+    private AlertDialog updateDialog;
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    public void onResume() {
+        super.onResume();
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastUpdateCheck < UPDATE_CHECK_INTERVAL_MS || updateDownloadId != -1) return;
+        lastUpdateCheck = now;
         checkForUpdate();
     }
 
@@ -68,10 +76,13 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 JSONObject release = new JSONObject(response.toString());
-                String version = release.optString("tag_name", "").replaceFirst("^[vV]", "");
+                if (release.optBoolean("draft") || release.optBoolean("prerelease")) return;
+                String tag = release.optString("tag_name", "");
+                if (!tag.matches("v[0-9]+[.][0-9]+[.][0-9]+")) return;
+                String version = tag.substring(1);
                 if (!isNewerVersion(version, installedVersion)) return;
 
-                String apkUrl = findApkUrl(release.optJSONArray("assets"));
+                String apkUrl = findApkUrl(release.optJSONArray("assets"), tag);
                 if (apkUrl == null) return;
 
                 runOnUiThread(() -> showUpdateDialog(version, apkUrl));
@@ -92,20 +103,22 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private String findApkUrl(JSONArray assets) {
+    private String findApkUrl(JSONArray assets, String tag) {
         if (assets == null) return null;
+        String apkName = "Moja_potrosnja_struje-" + tag + ".apk";
+        String expectedUrl = RELEASE_DOWNLOAD_BASE + tag + "/" + apkName;
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.optJSONObject(i);
             if (asset == null) continue;
             String name = asset.optString("name", "");
             String url = asset.optString("browser_download_url", "");
-            if (name.toLowerCase().endsWith(".apk") && url.startsWith("https://github.com/")) return url;
+            if (apkName.equals(name) && expectedUrl.equals(url)) return url;
         }
         return null;
     }
 
     static boolean isNewerVersion(String candidate, String current) {
-        if (candidate == null || candidate.isBlank()) return false;
+        if (candidate == null || candidate.trim().isEmpty()) return false;
         String[] candidateParts = candidate.split("\\.");
         String[] currentParts = current.split("\\.");
         int length = Math.max(candidateParts.length, currentParts.length);
@@ -126,8 +139,9 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void showUpdateDialog(String version, String apkUrl) {
-        if (isFinishing() || isDestroyed()) return;
-        new AlertDialog.Builder(this)
+        if (isFinishing() || isDestroyed() || updateDownloadId != -1
+            || (updateDialog != null && updateDialog.isShowing())) return;
+        updateDialog = new AlertDialog.Builder(this)
             .setTitle("Dostupno je ažuriranje")
             .setMessage("Nova verzija " + version + " spremna je za instalaciju.")
             .setPositiveButton("Ažuriraj", (dialog, which) -> beginUpdate(apkUrl, version))
@@ -193,9 +207,14 @@ public class MainActivity extends BridgeActivity {
             );
 
         DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-        registerDownloadReceiver(manager);
-        updateDownloadId = manager.enqueue(request);
-        Toast.makeText(this, "Preuzimanje ažuriranja je pokrenuto.", Toast.LENGTH_SHORT).show();
+        try {
+            registerDownloadReceiver(manager);
+            updateDownloadId = manager.enqueue(request);
+            Toast.makeText(this, "Preuzimanje ažuriranja je pokrenuto.", Toast.LENGTH_SHORT).show();
+        } catch (RuntimeException exception) {
+            unregisterDownloadReceiver();
+            Toast.makeText(this, "Nije moguće pokrenuti preuzimanje ažuriranja.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void registerDownloadReceiver(DownloadManager manager) {
@@ -211,8 +230,10 @@ public class MainActivity extends BridgeActivity {
                 try (android.database.Cursor cursor = manager.query(query)) {
                     if (cursor != null && cursor.moveToFirst()) {
                         int statusColumn = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
-                        downloadSucceeded = statusColumn >= 0
-                            && cursor.getInt(statusColumn) == DownloadManager.STATUS_SUCCESSFUL;
+                        int status = statusColumn < 0 ? -1 : cursor.getInt(statusColumn);
+                        if (status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_RUNNING
+                            || status == DownloadManager.STATUS_PAUSED) return;
+                        downloadSucceeded = status == DownloadManager.STATUS_SUCCESSFUL;
                     }
                 }
                 unregisterDownloadReceiver();

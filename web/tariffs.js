@@ -1,4 +1,4 @@
-export const REMOTE_TARIFF_URL = 'https://raw.githubusercontent.com/elviscankovic/moja-potrosnja-struje/main/web/tariffs.json';
+export const REMOTE_TARIFF_URL = 'https://raw.githubusercontent.com/elviscankovic/moja-potrosnja-struje/main/web/tariffs-v3.json';
 
 export const DEFAULT_ENERGY_LIMIT = Object.freeze({
   enabled: true,
@@ -9,10 +9,15 @@ export const DEFAULT_ENERGY_LIMIT = Object.freeze({
   scope: 'meter'
 });
 
+export const BUNDLED_ENERGY_LIMITS = Object.freeze([
+  DEFAULT_ENERGY_LIMIT,
+  Object.freeze({ ...DEFAULT_ENERGY_LIMIT, periodStart: '2026-10-01', periodEnd: '2027-03-31' })
+]);
+
 export const BUNDLED_TARIFF_META = Object.freeze({
-  version: 2,
+  version: 3,
   effectiveFrom: '2026-01-01',
-  energyLimit: DEFAULT_ENERGY_LIMIT
+  energyLimits: BUNDLED_ENERGY_LIMITS
 });
 
 export function normalizeEnergyLimitPolicy(policy) {
@@ -45,6 +50,16 @@ export function normalizeEnergyLimitPolicy(policy) {
   };
 }
 
+export function normalizeEnergyLimitPolicies(policies) {
+  const values = Array.isArray(policies) ? policies : [policies];
+  const sorted = values.map(normalizeEnergyLimitPolicy).filter((policy) => policy.enabled)
+    .sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  if (sorted.some((policy, i) => i > 0 && sorted[i - 1].periodEnd >= policy.periodStart)) {
+    throw new Error('Razdoblja praga potrošnje ne smiju se preklapati.');
+  }
+  return sorted;
+}
+
 export function normalizeTariffPackage(payload, rateKeys) {
   if (!payload || !Number.isInteger(payload.version) || payload.version < 1) {
     throw new Error('Podaci o cijenama nemaju valjanu verziju.');
@@ -55,7 +70,7 @@ export function normalizeTariffPackage(payload, rateKeys) {
   if (!payload.rates || typeof payload.rates !== 'object') {
     throw new Error('Podaci o cijenama nisu potpuni.');
   }
-  if (!payload.energyLimit || typeof payload.energyLimit !== 'object') {
+  if (!Array.isArray(payload.energyLimits) && (!payload.energyLimit || typeof payload.energyLimit !== 'object')) {
     throw new Error('Podaci o pragu potrošnje nisu potpuni.');
   }
 
@@ -72,7 +87,7 @@ export function normalizeTariffPackage(payload, rateKeys) {
     checkedAt: typeof payload.checkedAt === 'string' ? payload.checkedAt : null,
     sourceUrls: Array.isArray(payload.sourceUrls) ? payload.sourceUrls.filter((url) => typeof url === 'string') : [],
     rates,
-    energyLimit: normalizeEnergyLimitPolicy(payload.energyLimit)
+    energyLimits: normalizeEnergyLimitPolicies(payload.energyLimits ?? payload.energyLimit)
   };
 }
 

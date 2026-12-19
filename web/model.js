@@ -1,4 +1,4 @@
-import { normalizeEnergyLimitPolicy } from './tariffs.js';
+import { normalizeEnergyLimitPolicies } from './tariffs.js';
 
 export const METER_TYPES = Object.freeze({
   SINGLE: 'single',
@@ -27,25 +27,28 @@ function normalizeMeter(meter, index) {
 
 export function migrateState(saved, defaultRates, tariffDefaults = {}) {
   const rates = { ...defaultRates, ...(saved?.rates || {}) };
-  const defaultEnergyLimit = tariffDefaults.energyLimit || { enabled: false };
-  let energyLimit;
+  const defaultEnergyLimits = tariffDefaults.energyLimits ?? tariffDefaults.energyLimit ?? [];
+  const savedVersion = Number.isInteger(saved?.tariffVersion) ? saved.tariffVersion : 0;
+  let energyLimits;
+  let tariffVersion = tariffDefaults.version || 1;
   try {
-    const candidate = saved?.energyLimit && typeof saved.energyLimit === 'object'
-      ? { ...defaultEnergyLimit, ...saved.energyLimit }
-      : defaultEnergyLimit;
-    energyLimit = normalizeEnergyLimitPolicy(candidate);
+    const candidate = Array.isArray(saved?.energyLimits) && savedVersion >= tariffVersion
+      ? saved.energyLimits
+      : defaultEnergyLimits;
+    energyLimits = normalizeEnergyLimitPolicies(candidate);
+    if (candidate === saved?.energyLimits) tariffVersion = savedVersion;
   } catch {
-    energyLimit = normalizeEnergyLimitPolicy(defaultEnergyLimit);
+    energyLimits = normalizeEnergyLimitPolicies(defaultEnergyLimits);
   }
   const tariffMeta = {
-    tariffVersion: Number.isInteger(saved?.tariffVersion) ? saved.tariffVersion : (tariffDefaults.version || 1),
+    tariffVersion,
     ratesEffectiveFrom: typeof saved?.ratesEffectiveFrom === 'string'
       ? saved.ratesEffectiveFrom
       : (tariffDefaults.effectiveFrom || '2026-01-01'),
     lastTariffCheck: typeof saved?.lastTariffCheck === 'string' ? saved.lastTariffCheck : null,
     ratesCustomized: saved?.ratesCustomized === true,
     autoTariffCheck: saved?.autoTariffCheck !== false,
-    energyLimit
+    energyLimits
   };
 
   if (Array.isArray(saved?.meters) && saved.meters.length) {

@@ -5,6 +5,11 @@ import { pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 
 const webDir = process.env.TEST_WEB_DIR || 'www';
+const RealDate = globalThis.Date;
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : ['2026-12-19T12:00:00Z'])); }
+  static now() { return new RealDate('2026-12-19T12:00:00Z').valueOf(); }
+};
 const window = new Window({ url: 'https://localhost/' });
 window.document.write(await readFile(`${webDir}/index.html`, 'utf8'));
 window.document.close();
@@ -44,8 +49,8 @@ for (const [name, value] of Object.entries({
 const pageErrors = [];
 window.addEventListener('error', (event) => pageErrors.push(event.error || event.message));
 
-const remoteTariffs = JSON.parse(await readFile('web/tariffs.json', 'utf8'));
-remoteTariffs.version = 3;
+const remoteTariffs = JSON.parse(await readFile('web/tariffs-v3.json', 'utf8'));
+remoteTariffs.version = 4;
 remoteTariffs.effectiveFrom = '2026-10-01';
 remoteTariffs.rates.energySingle = 0.1;
 Object.defineProperty(globalThis, 'fetch', {
@@ -62,13 +67,13 @@ assert.equal(automaticallyUpdatedState.meters[0].name, 'Glavno brojilo');
 assert.equal(automaticallyUpdatedState.meters[0].type, 'dual');
 assert.deepEqual(automaticallyUpdatedState.meters[0].readings, legacyReadings);
 assert.equal(automaticallyUpdatedState.activeMeterId, 'meter-default');
-assert.equal(automaticallyUpdatedState.tariffVersion, 3);
+assert.equal(automaticallyUpdatedState.tariffVersion, 4);
 assert.equal(automaticallyUpdatedState.ratesEffectiveFrom, '2026-10-01');
 assert.equal(automaticallyUpdatedState.rates.energySingle, 0.1);
-assert.equal(automaticallyUpdatedState.energyLimit.thresholdKwh, 3000);
-assert.equal(automaticallyUpdatedState.energyLimit.surchargePercent, 35);
-assert.equal(automaticallyUpdatedState.energyLimit.scope, 'meter');
-assert.match(document.querySelector('#tariffStatus').textContent, /paket 3/);
+assert.equal(automaticallyUpdatedState.energyLimits[1].thresholdKwh, 3000);
+assert.equal(automaticallyUpdatedState.energyLimits[1].surchargePercent, 35);
+assert.equal(automaticallyUpdatedState.energyLimits[1].scope, 'meter');
+assert.match(document.querySelector('#tariffStatus').textContent, /paket 4/);
 assert.match(document.querySelector('#energyLimitStatus').textContent, /3\.000 kWh po mjernom mjestu/);
 assert.match(document.querySelector('#energyLimitStatus').textContent, /35%/);
 assert.equal(document.querySelector('#autoTariffCheck').checked, true);
@@ -170,10 +175,10 @@ assert.equal(document.querySelector('#activeMeterType').textContent, 'Jednotarif
 assert.equal(document.querySelector('#ntField').classList.contains('hidden'), true);
 assert.equal(document.querySelector('#vtLabelText').textContent, 'Stanje brojila (kWh)');
 
-date.value = '2026-04-01';
+date.value = '2026-10-01';
 vt.value = '0';
 document.querySelector('#readingForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-date.value = '2026-09-30';
+date.value = '2026-12-18';
 vt.value = '3400';
 document.querySelector('#readingForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
 assert.match(document.querySelector('#readingCount').textContent, /^2 očitanja$/);
@@ -183,10 +188,10 @@ assert.notEqual(document.querySelector('#billEnergySurcharge').textContent, '0,0
 assert.match(document.querySelector('#energyLimitStatus').textContent, /evidentirano je 3\.400 kWh/);
 assert.match(document.querySelector('#energyLimitStatus').textContent, /400 kWh iznad praga/);
 
-document.querySelector('#filterFrom').value = '2026-09-30';
+document.querySelector('#filterFrom').value = '2026-12-18';
 document.querySelector('#filterFrom').dispatchEvent(new window.Event('change', { bubbles: true }));
 assert.equal(document.querySelector('#readingCount').textContent, '1 od 2 zapisa');
-assert.match(document.querySelector('#printFilter').textContent, /30\. 09\. 2026/);
+assert.match(document.querySelector('#printFilter').textContent, /18\. 12\. 2026/);
 assert.equal(document.querySelectorAll('#historyBody tr').length, 1);
 
 assert.equal(document.querySelector('.payment-button'), null);

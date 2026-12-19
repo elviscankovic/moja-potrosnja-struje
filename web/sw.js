@@ -1,5 +1,5 @@
-const CACHE = 'moja-potrosnja-v11';
-const ASSETS = ['./', './index.html', './o-aplikaciji.html', './styles.css', './app.js', './backup.js', './calc.js', './model.js', './tariffs.js', './tariffs.json', './jspdf.umd.min.js', './DejaVuSans.ttf', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'moja-potrosnja-v12';
+const ASSETS = ['./', './index.html', './o-aplikaciji.html', './styles.css', './app.js', './backup.js', './calc.js', './model.js', './tariffs.js', './tariffs.json', './tariffs-v3.json', './jspdf.umd.min.js', './DejaVuSans.ttf', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
