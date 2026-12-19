@@ -7,13 +7,14 @@ on:
       - main
     paths:
       - '.github/release-version'
+      - '.github/workflows/release.yml'
 
 permissions:
   contents: write
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -66,15 +67,15 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Postavi Android alate
-        if: env.SHOULD_RELEASE == 'true'
-        uses: android-actions/setup-android@v3
-
-      - name: Postavi Android SDK 35
+      - name: Provjeri Android SDK i potpis
         if: env.SHOULD_RELEASE == 'true'
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          : "${ANDROID_KEYSTORE_BASE64:?Nedostaje ključ za potpis APK-a}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Nedostaje lozinka ključa}"
+          : "${ANDROID_KEY_ALIAS:?Nedostaje naziv ključa}"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
 
       - name: Instaliraj ovisnosti i pokreni testove
         if: env.SHOULD_RELEASE == 'true'
@@ -113,4 +114,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           APK="release/Moja_potrosnja_struje-${TAG_NAME}.apk"
-          gh release create "$TAG_NAME" "$APK" --verify-tag --title "$TAG_NAME" --generate-notes
+          NOTES="RELEASE_NOTES_${TAG_NAME}.md"
+          if [[ -f "$NOTES" ]]; then
+            gh release create "$TAG_NAME" "$APK" --verify-tag --title "$TAG_NAME" --notes-file "$NOTES"
+          else
+            gh release create "$TAG_NAME" "$APK" --verify-tag --title "$TAG_NAME" --generate-notes
+          fi
